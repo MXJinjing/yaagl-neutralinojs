@@ -19,6 +19,7 @@ bool hasRequiredFields(const json &input, const vector<string> &keys);
 bool hasField(const json &input, const string &key);
 vector<string> getModes();
 string normalizePath(string &path);
+string sanitizeUtf8(const string &input);
 
 } // namespace helpers
 

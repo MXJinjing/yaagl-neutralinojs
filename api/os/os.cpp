@@ -63,7 +63,15 @@ void __dispatchSpawnedProcessEvt(int virtualPid, const string &action, const jso
     json evt;
     evt["id"] = virtualPid;
     evt["action"] = action;
-    evt["data"] = data;
+    // Process output is raw bytes: Windows programs commonly emit GBK and a
+    // chunk can split a multi-byte code point. nlohmann::json aborts the whole
+    // app on invalid UTF-8, so replace bad bytes before broadcasting.
+    if(data.is_string()) {
+        evt["data"] = helpers::sanitizeUtf8(data.get<string>());
+    }
+    else {
+        evt["data"] = data;
+    }
     events::dispatch("spawnedProcess", evt);
 }
 
@@ -116,6 +124,8 @@ os::CommandResult execCommand(string command, const string &input, bool backgrou
             childProcess->close_stdin();
         }
         commandResult.exitCode = childProcess->get_exit_status(); // sync wait
+        commandResult.stdOut = helpers::sanitizeUtf8(commandResult.stdOut);
+        commandResult.stdErr = helpers::sanitizeUtf8(commandResult.stdErr);
     }
     delete childProcess;
     return commandResult;

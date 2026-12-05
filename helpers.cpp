@@ -4,6 +4,7 @@
 #include <sstream>
 #include <time.h>
 #include <ctype.h>
+#include <cstdint>
 
 #include "helpers.h"
 #include "lib/json/json.hpp"
@@ -105,6 +106,74 @@ string normalizePath(string &path) {
     replace(path.begin(), path.end(), '\\', '/');
     #endif
     return path;
+}
+
+// nlohmann::json rejects strings that are not valid UTF-8 when serializing
+// them. Process output on Windows is frequently GBK-encoded, and a chunk
+// boundary can also split a multi-byte code point, so replace every invalid
+// byte with U+FFFD instead of letting the JSON writer abort the process.
+string sanitizeUtf8(const string &input) {
+    string output;
+    output.reserve(input.size());
+
+    size_t i = 0;
+    const size_t length = input.size();
+    while(i < length) {
+        unsigned char lead = static_cast<unsigned char>(input[i]);
+        if(lead < 0x80) {
+            output += static_cast<char>(lead);
+            ++i;
+            continue;
+        }
+
+        size_t sequenceLength = 0;
+        uint32_t codePoint = 0;
+        if((lead & 0xE0) == 0xC0) {
+            sequenceLength = 2;
+            codePoint = lead & 0x1F;
+        }
+        else if((lead & 0xF0) == 0xE0) {
+            sequenceLength = 3;
+            codePoint = lead & 0x0F;
+        }
+        else if((lead & 0xF8) == 0xF0) {
+            sequenceLength = 4;
+            codePoint = lead & 0x07;
+        }
+
+        bool valid = sequenceLength > 0 && i + sequenceLength <= length;
+        for(size_t offset = 1; valid && offset < sequenceLength; ++offset) {
+            unsigned char next = static_cast<unsigned char>(input[i + offset]);
+            if((next & 0xC0) != 0x80) {
+                valid = false;
+                break;
+            }
+            codePoint = (codePoint << 6) | (next & 0x3F);
+        }
+
+        if(valid) {
+            // Reject overlong encodings, UTF-16 surrogates and out-of-range
+            // code points; all of them are invalid UTF-8.
+            if((sequenceLength == 2 && codePoint < 0x80) ||
+               (sequenceLength == 3 && codePoint < 0x800) ||
+               (sequenceLength == 4 && codePoint < 0x10000) ||
+               codePoint > 0x10FFFF ||
+               (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+                valid = false;
+            }
+        }
+
+        if(valid) {
+            output.append(input, i, sequenceLength);
+            i += sequenceLength;
+        }
+        else {
+            output += "\xEF\xBF\xBD";
+            ++i;
+        }
+    }
+
+    return output;
 }
 
 } // namespace helpers
